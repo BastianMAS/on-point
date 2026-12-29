@@ -1,0 +1,8 @@
+On Point
+© 2026 Bastian MAS. Tous droits réservés.
+
+Ce code, ses textes, ses schémas et son logo ne peuvent pas être copiés, modifiés,
+redistribués ni réutilisés sans l'accord écrit de Bastian MAS.
+
+Bibliothèques tierces : jsPDF et jsPDF-AutoTable (licence MIT), police Archivo (SIL Open Font License).
+Elles restent soumises à leur propre licence.
