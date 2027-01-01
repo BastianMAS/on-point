@@ -2,7 +2,7 @@
    Principe : le PROGRAMME (fichier du coach) et le JOURNAL (saisies de l'athlète) sont stockés séparément.
    Recharger un programme ne touche jamais au journal. */
 'use strict';
-const VERSION = '1.3.1';
+const VERSION = '1.6.0';
 const PFX = 'bmsuivi:';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -424,7 +424,7 @@ function question(titre, texte, boutons, extra = '') { feuille(`<h2>${esc(titre)
 let tt; function toast(t, act) { const e = $('#toast'); e.innerHTML = `<span>${esc(t)}</span>${act ? `<button data-a="maj">${esc(act)}</button>` : ''}`; e.hidden = false; clearTimeout(tt); if (!act) tt = setTimeout(() => { e.hidden = true; }, 3200); }
 function ficheDe(id, li) {
   const el = elements(V.sid, V.ns).find((x) => x.id === id), s = li !== undefined ? el.e.liste[li] : el.e;
-  const l = (P.lexique || {})[s.lex] || {}, d = schemaDe(s.nom, s.lex), nom = T(s.nom).replace(/^(Min )?\w?\d?\w?\. /, '').replace(/^[★⚠\uFE0F ]+/, '');
+  const net = T(s.nom).replace(/^(Min )?\w?\d?\w?\. /, ''), l = { ...Dessins.texte(net, s.lex), ...((P.lexique || {})[s.lex] || {}) }, d = schemaDe(s.nom, s.lex), nom = T(s.nom).replace(/^(Min )?\w?\d?\w?\. /, '').replace(/^[★⚠\uFE0F ]+/, '');
   feuille(`<div class="ftete"><h2>${esc(nom)}</h2><button class="carre" data-a="fermer" aria-label="${L('Fermer', 'Close')}">${I(IC.x, 16)}</button></div>${d ? Dessins.html(d, esc, en()) : ''}${l.exec ? `<p>${esc(T(l.exec))}</p>` : ''}${l.points ? `<p class="retenir"><strong>${L('Points clés et erreurs :', 'Key points:')}</strong> ${esc(T(l.points))}</p>` : ''}${s.consigne ? `<p><strong>${L('Consigne coach :', 'Coach cue:')}</strong> ${esc(T(s.consigne))}</p>` : ''}`, nom);
   if (d) Dessins.anime($('#feuille'), d, esc, en());
 }
