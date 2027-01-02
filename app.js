@@ -2,7 +2,7 @@
    Principe : le PROGRAMME (fichier du coach) et le JOURNAL (saisies de l'athlète) sont stockés séparément.
    Recharger un programme ne touche jamais au journal. */
 'use strict';
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const PFX = 'bmsuivi:';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -275,6 +275,8 @@ ${Object.keys(D.archives).filter((k) => k !== P.bloc.id).length ? `<section><h2>
 <section><h2>${L('Affichage', 'Display')}</h2><button class="btn" data-a="grand" aria-pressed="${grand()}">${grand() ? L('Revenir au texte normal', 'Back to normal text') : L('Agrandir le texte', 'Larger text')}</button></section>
 <section><h2>${L('Mes données', 'My data')}</h2><p class="petit gris">${L("Chaque saisie est enregistrée tout de suite. Une copie interne est faite à chaque fin de séance.", 'Every entry is saved right away. An internal copy is made after each session.')}</p><button class="btn" data-a="sauvegarde">${L('Enregistrer une copie dans mon cloud', 'Save a copy to my cloud')}</button><button class="btn" data-a="fichier">${L('Restaurer une copie', 'Restore a copy')}</button>
 ${c.length ? `<details><summary>${L('Copies internes', 'Internal copies')} (${c.length})</summary>${c.map((x, i) => `<p class="ligne copie"><span>${new Date(x.date).toLocaleString(loc(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}<small>${esc(x.motif)}</small></span><button class="btn mini2" data-a="copie" data-v="${i}">${L('Restaurer', 'Restore')}</button></p>`).join('')}</details>` : ''}</section>
+${presents().length > 1 ? `<section><h2>${L('Sportifs sur ce téléphone', 'Athletes on this phone')}</h2>${presents().map((q) => `<button class="btn" data-a="athlete" data-v="${esc(q.athlete.id)}" aria-pressed="${q.athlete.id === R.athlete}" ${q.athlete.id === R.athlete ? 'style="background:var(--accent)"' : ''}>${esc(q.athlete.prenom)}, ${esc(T(q.bloc.nom))}${q.athlete.id === R.athlete ? L(' (affiché)', ' (shown)') : ''}</button>`).join('')}</section>` : ''}
+<section><h2>${L('Effacer', 'Erase')}</h2><p class="petit gris">${L(`Concerne seulement ${esc(P.athlete.prenom)}, sur ce téléphone.`, `Only for ${esc(P.athlete.prenom)}, on this phone.`)}</p><button class="btn" data-a="effacer">${L('Effacer les données de ', 'Erase data for ')}${esc(P.athlete.prenom)}</button></section>
 <p class="petit gris">${L('Tes données restent sur ce téléphone. Ton coach ne reçoit que les bilans que tu lui envoies.', 'Your data stays on this phone. Your coach only gets the reports you send.')}</p><p class="petit gris">${L('Appli version', 'App version')} ${VERSION}</p></div>`;
   }
 };
@@ -522,6 +524,19 @@ function installer(p, msg) {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   aller('jour'); toast(msg);
 }
+/* Athlètes enregistrés sur ce téléphone : la liste ne s'affiche que s'il y en a plusieurs */
+const presents = () => Object.keys(localStorage).filter((k) => k.startsWith(PFX + 'prog:')).map((k) => lire(k.slice(PFX.length), null)).filter(Boolean).sort((x, y) => (x.athlete.prenom < y.athlete.prenom ? -1 : 1));
+const neuf = () => { stop(); Object.assign(V, { sid: null, ns: null, sem: null, prog: 0, ouvertCle: null, exc: null, mes: false, detail: false, per: 'semaine', perS: null }); };
+/* Effacement : seulement l'athlète affiché, toujours en deux confirmations */
+function effacer(tout) {
+  const id = R.athlete, nom = P.athlete.prenom;
+  question(tout ? L(`Retirer ${nom} de ce téléphone ?`, `Remove ${nom} from this phone?`) : L(`Effacer les saisies de ${nom} ?`, `Erase ${nom}'s entries?`), L('Dernière confirmation. Impossible de revenir en arrière sans une copie enregistrée.', 'Last confirmation. This cannot be undone without a saved copy.'), [{ t: L('Annuler', 'Cancel'), fort: 1 }, { t: tout ? L('Oui, tout retirer', 'Yes, remove everything') : L('Oui, effacer', 'Yes, erase'), f: () => {
+    neuf();
+    try { localStorage.removeItem(PFX + 'copies:' + id); if (tout) { localStorage.removeItem(PFX + 'data:' + id); localStorage.removeItem(PFX + 'prog:' + id); } } catch (e) { /* rien à effacer */ }
+    if (!tout) { D = vide(); sauver(); } else { const q = presents()[0]; if (q) ouvrirAthlete(q.athlete.id); else { P = null; D = null; R.athlete = null; ecrire('reglages', R); } }
+    aller('jour'); toast(tout ? L(`${nom} retiré de ce téléphone`, `${nom} removed from this phone`) : L('Saisies effacées, programme gardé', 'Entries erased, program kept'));
+  } }]);
+}
 function proposer(p) {
   if (!P) return installer(p, L('Programme chargé', 'Program loaded'));
   if (p.athlete.id !== P.athlete.id) return question(L('Programme de ', 'Program for ') + p.athlete.prenom, L(`Ce fichier n'est pas celui de ${P.athlete.prenom}. Les données de ${P.athlete.prenom} restent sur ce téléphone.`, `This file is not ${P.athlete.prenom}'s. ${P.athlete.prenom}'s data stays on this phone.`), [{ t: L('Annuler', 'Cancel'), fort: 1 }, { t: L('Passer à ', 'Switch to ') + p.athlete.prenom, f: () => installer(p, L('Programme chargé', 'Program loaded')) }]);
@@ -690,6 +705,8 @@ const A = {
   geste: (b, id) => { const x = lireChamps(id), v = +b.dataset.v; x.geste = x.geste === v ? null : v; sauver(); majCarte(id); },
   court: () => { const j = entreeOuCree(V.ns, V.sid); j.court = !j.court; V.ouvertCle = null; stop(); sauver(); rendu(); },
   variante: (b) => { const { x } = exoJournal(V.exc); delete x.exc; if (b.dataset.v) x.va = b.dataset.v; else delete x.va; x.ok = false; exoJournal(V.exc); sauver(); aller('seance', false); },
+  athlete: (b) => { if (b.dataset.v === R.athlete) return; neuf(); ouvrirAthlete(b.dataset.v); aller('jour'); },
+  effacer: () => question(L('Effacer les données de ', 'Erase data for ') + P.athlete.prenom, L("Si tu veux garder ce qui est noté, enregistre d'abord une copie.", 'To keep what is logged, save a copy first.'), [{ t: L('Annuler', 'Cancel'), fort: 1 }, { t: L("Enregistrer une copie d'abord", 'Save a copy first'), f: () => A.sauvegarde() }, { t: L('Effacer les saisies, garder le programme', 'Erase entries, keep the program'), f: () => effacer(false) }, { t: L('Tout retirer : saisies et programme', 'Remove all: entries and program'), f: () => effacer(true) }]),
   sonFort: () => { R.sonFort = !R.sonFort; ecrire('reglages', R); rendu(); },
   testSon: () => { ouvreSon(); bip(880, 0.25, 0.1); bip(1175, 0.4, 0.45); fermeSon(); },
   grand: () => { R.grand = !grand(); ecrire('reglages', R); rendu(); },
