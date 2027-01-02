@@ -2,7 +2,7 @@
    Principe : le PROGRAMME (fichier du coach) et le JOURNAL (saisies de l'athlète) sont stockés séparément.
    Recharger un programme ne touche jamais au journal. */
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.9.0';
 const PFX = 'bmsuivi:';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,6 +33,7 @@ function copieInterne(motif) {
 /* ---------- Langue ---------- */
 const lang = () => R.langue || (P && P.athlete.langue) || ((navigator.language || 'fr').startsWith('fr') ? 'fr' : 'en');
 const en = () => lang() === 'en';
+const jeune = () => !!(P && P.athlete.mode === 'jeune');
 const L = (f, e) => (en() ? e : f);
 const T = (x) => (x && typeof x === 'object' ? x[lang()] ?? x.fr : x) ?? '';
 const nb = (n, d = 1) => { if (n === null || n === undefined || n === '') return ''; const s = String(Math.round(n * 10 ** d) / 10 ** d); return en() ? s : s.replace('.', ','); };
@@ -68,7 +69,7 @@ const cle = (n, sid, bloc = P.bloc.id) => bloc + '|S' + n + '|' + sid;
 const entree = (n, sid) => D.journal[cle(n, sid)];
 function entreeOuCree(n, sid) {
   const k = cle(n, sid);
-  if (!D.journal[k]) D.journal[k] = { bloc: P.bloc.id, sem: n, seance: sid, titre: T(P.seances[sid].titre), date: auj(), exos: {} };
+  if (!D.journal[k]) D.journal[k] = { bloc: P.bloc.id, sem: n, seance: sid, titre: T(P.seances[sid].titre), date: auj(), exos: {}, tous: true };
   D.journal[k].maj = new Date().toISOString();
   return D.journal[k];
 }
@@ -78,18 +79,29 @@ function elements(sid, n) {
   const out = [];
   (P.seances[sid] ? P.seances[sid].blocs : []).forEach((b0) => {
     const b = selon(b0, n);
-    (b.exos || []).forEach((e0) => { const e = selon(e0, n); out.push({ id: sid + '.' + e.id, e, b, exo: true }); });
+    (b.exos || []).forEach((e0) => { let e = selon(e0, n); const j = entree(n, sid), q = j && j.exos[sid + '.' + e.id], w = q && q.va && (e.variantes || {})[q.va]; if (w) e = Object.assign({}, e, w); out.push({ id: sid + '.' + e.id, e, b, exo: true }); });
     if (b.liste || b.texte) out.push({ id: sid + '.bloc.' + b.id, e: b, b, exo: false });
   });
   return out;
 }
-const suivis = (sid, n) => { const x = elements(sid, n), y = x.filter((z) => z.exo); return y.length ? y : x; };
+const suivis = (sid, n) => { const j = entree(n, sid), x = elements(sid, n).filter((z) => dansCourt(z.b.id, sid, n)), y = x.filter((z) => z.exo); return j && !j.tous && y.length ? y : x; };
+/* Version courte : les blocs gardés sont choisis par le coach dans le fichier */
+const enCourt = (sid, n) => { const j = entree(n, sid), k = P.seances[sid].court; return !!(k && j && j.court); };
+const dansCourt = (bid, sid, n) => !enCourt(sid, n) || P.seances[sid].court.blocs.includes(bid);
+const net0 = (x) => T(x).replace(/^[★⚠\uFE0F ]+/, '');
+/* Ce qui n'a pas été coché dans une séance commencée ou terminée */
+function oublis(sid, n) {
+  const j = entree(n, sid); if (!j || !j.tous) return [];
+  const x = suivis(sid, n), vu = (z) => j.exos[z.id] && (j.exos[z.id].ok || j.exos[z.id].exc); if (!j.fin && !x.some(vu)) return [];
+  const m = new Map(); x.forEach((z) => { const k = m.get(z.b.id) || { b: z.b, l: [] }; k.l.push(z); m.set(z.b.id, k); });
+  return [...m.values()].flatMap(({ b, l }) => { const r = l.filter((z) => !vu(z)); return !r.length ? [] : r.length === l.length ? [net0(b.nom)] : r.map((z) => net0(z.exo ? z.e.nom : b.nom)); });
+}
 /* Dernière charge connue sur une semaine précédente */
 function precedente(id, n) {
   const [sid] = id.split('.');
   for (let k = n - 1; k >= 1; k--) {
     const j = entree(k, sid), x = j && j.exos[id];
-    if (x && x.ok && !x.exc && x.kg && x.kg.some((v) => v !== null)) return { sem: k, ...x };
+    if (x && x.ok && !x.exc && !x.va && x.kg && x.kg.some((v) => v !== null)) return { sem: k, ...x };
   }
   return null;
 }
@@ -205,13 +217,13 @@ ${comp ? `<p><strong>${esc(T(comp.nom))}</strong><span>${L('dans', 'in')} ${ecar
   seance() {
     if (!V.sid) { const n = semCourante(), s = semaine(n), a = auj(); const js = joursDe(s), j = js.find((x) => x.date === a && x.seance) || js.find((x) => x.seance && !avancement(x.seance, n).fini) || js.find((x) => x.seance); V.sid = j.seance; V.ns = n; }
     const { sid, ns: n } = V, se = P.seances[sid], j = entree(n, sid), av = avancement(sid, n);
-    const ck = sid + n; if (V.ouvertCle !== ck) { V.ouvertCle = ck; const k = se.blocs.findIndex((b) => !etatBloc(selon(b, n), sid, n).fini); V.ouvert = k < 0 ? null : k; }
+    const ck = sid + n; if (V.ouvertCle !== ck) { V.ouvertCle = ck; const k = se.blocs.findIndex((b) => dansCourt(b.id, sid, n) && !etatBloc(selon(b, n), sid, n).fini); V.ouvert = k < 0 ? null : k; }
     const connus = new Set(elements(sid, n).map((x) => x.id));
     const anciens = j ? Object.entries(j.exos).filter(([id, x]) => !connus.has(id) && x.ok && x.nom) : [];
     return `<div class="page"><div><h1>${esc(T(se.titre))}</h1><p>${esc(T(se.sous))}</p><p class="petit gris">${esc((se.infos || []).map(T).join('. '))}</p>
 <p class="gris suivi" id="avance">${texteAvance(sid, n)}</p><div class="barre"><i id="barre" style="width:${av.total ? (av.fait / av.total) * 100 : 0}%"></i></div></div>${carteForme(n, sid)}
-${se.blocs.map((b0, bi) => { const b = selon(b0, n), et = etatBloc(b, sid, n), ou = V.ouvert === bi; return `<section class="bloc" id="bl${bi}"><div class="btete" style="background:${esc(b.couleur || '#D6E4FF')}"><button class="volet" data-a="volet" data-b="${bi}" aria-expanded="${ou}"><span class="bnom">${esc(T(b.nom))}<i class="bfait" ${et.fini ? '' : 'hidden'}>✓</i></span><small class="long" ${ou ? '' : 'hidden'}>${esc(T(b.info))}</small><small class="court" ${ou ? 'hidden' : ''}>${esc(et.resume)}</small></button>${b.chrono ? `<button class="chrono" data-a="chrono" data-b="${bi}" id="ch${bi}" ${ou ? '' : 'hidden'} aria-label="${L('Lancer le chrono', 'Start timer')}">${chronoI}<span>${mmss(phases(b.chrono)[0].s)}</span></button>` : ''}</div>
-<div class="bcorps" ${ou ? '' : 'hidden'}>${elements(sid, n).filter((x) => x.b.id === b.id).map((x) => `<div class="exo" data-id="${esc(x.id)}">${carte(x, n)}</div>`).join('')}${bi < se.blocs.length - 1 ? `<button class="btn suite" data-a="volet" data-b="${bi + 1}">${L('Suite : ', 'Next: ')}${esc(T(se.blocs[bi + 1].nom))}</button>` : ''}</div></section>`; }).join('')}
+${se.court && !av.fini ? `<button class="btn" data-a="court" aria-pressed="${enCourt(sid, n)}">${enCourt(sid, n) ? L('Revenir à la séance complète', 'Back to the full session') : L('Peu de temps ? Version courte', 'Short on time? Short version') + (se.court.duree ? ', ' + esc(T(se.court.duree)) : '')}</button>` : ''}${se.blocs.map((b0, bi) => { if (!dansCourt(b0.id, sid, n)) return ''; const b = selon(b0, n), suiv = se.blocs.findIndex((z, k) => k > bi && dansCourt(z.id, sid, n)), et = etatBloc(b, sid, n), ou = V.ouvert === bi; return `<section class="bloc" id="bl${bi}"><div class="btete" style="background:${esc(b.couleur || '#D6E4FF')}"><button class="volet" data-a="volet" data-b="${bi}" aria-expanded="${ou}"><span class="bnom">${esc(T(b.nom))}<i class="bfait" ${et.fini ? '' : 'hidden'}>✓</i></span><small class="long" ${ou ? '' : 'hidden'}>${esc(T(b.info))}</small><small class="court" ${ou ? 'hidden' : ''}>${esc(et.resume)}</small></button>${b.chrono ? `<button class="chrono" data-a="chrono" data-b="${bi}" data-c="${sid + n}|${bi}" data-s="${duree0(b.chrono)}" id="ch${bi}" ${ou ? '' : 'hidden'} aria-label="${L('Lancer le chrono', 'Start timer')}">${chronoI}<span>${mmss(duree0(b.chrono))}</span></button>` : ''}</div>
+<div class="bcorps" ${ou ? '' : 'hidden'}>${elements(sid, n).filter((x) => x.b.id === b.id).map((x) => `<div class="exo" data-id="${esc(x.id)}">${carte(x, n)}</div>`).join('')}${suiv > 0 ? `<button class="btn suite" data-a="volet" data-b="${suiv}">${L('Suite : ', 'Next: ')}${esc(T(se.blocs[suiv].nom))}</button>` : ''}</div></section>`; }).join('')}
 ${anciens.length ? `<section class="bloc"><div class="btete" style="background:#EEF1F5"><div><h2>${L('Déjà fait avant la mise à jour', 'Done before the update')}</h2><p>${L('Ces exercices ne sont plus au programme. Tes données sont gardées.', 'No longer in the program. Your data is kept.')}</p></div></div>${anciens.map(([, x]) => `<p class="ligne"><strong>${esc(x.nom)}</strong> ${esc(resumeExo(x))}</p>`).join('')}</section>` : ''}
 <label class="rem">${L('Une remarque ?', 'Any comment?')}<textarea id="rem" rows="3" placeholder="${L('Facultatif', 'Optional')}">${esc(j && j.rem)}</textarea></label>
 <button class="btn fort" data-a="terminer">${j && j.fin ? L('Enregistrer les changements', 'Save changes') : L('Terminer la séance', 'Finish session')}</button></div>`;
@@ -220,9 +232,9 @@ ${anciens.length ? `<section class="bloc"><div class="btete" style="background:#
   exception() {
     const x = elements(V.sid, V.ns).find((y) => y.id === V.exc); if (!x) { V.ecran = 'seance'; return E.seance(); }
     const j = entree(V.ns, V.sid), q = (j && j.exos[x.id] && j.exos[x.id].exc) || {}, d = parDose(x.e.dose);
-    const M = motifs();
+    const M = motifs(), vaa = j && j.exos[x.id] && j.exos[x.id].va;
     return `<div class="page plein"><div><h1>${L('Changer un exercice', 'Change an exercise')}</h1><p>${L('Prévu : ', 'Planned: ')}${esc(T(x.e.nom))}, ${esc(T(x.e.dose))}. ${L("Le changement ne vaut que pour cette séance.", 'The change applies to this session only.')}</p></div>
-<div><h2>${L('Pourquoi ?', 'Why?')}</h2><div class="g2">${M.map((m, i) => `<button class="choix" data-a="motif" data-v="${i}" aria-pressed="${V.motif === i}">${m}</button>`).join('')}</div></div>
+${x.e.variantes ? `<div class="vars"><h2>${L('Prévu par ton coach', 'Planned by your coach')}</h2>${[['facile', L('Plus facile', 'Easier')], ['dur', L('Plus dur', 'Harder')]].filter(([k]) => x.e.variantes[k]).map(([k, t]) => `<button class="btn" data-a="variante" data-v="${k}" aria-pressed="${vaa === k}">${t} : ${esc(T(x.e.variantes[k].nom))}</button>`).join('')}${vaa ? `<button class="btn" data-a="variante" data-v="">${L("Revenir à l'exercice prévu", 'Back to the planned exercise')}</button>` : ''}</div>` : ''}<div><h2>${L('Pourquoi ?', 'Why?')}</h2><div class="g2">${M.map((m, i) => `<button class="choix" data-a="motif" data-v="${i}" aria-pressed="${V.motif === i}">${m}</button>`).join('')}</div></div>
 <div class="form"><h2>${L('Tu fais quoi à la place ?', 'What will you do instead?')}</h2><label>${L('Exercice', 'Exercise')}<input id="xn" value="${esc(q.nom)}" placeholder="${L('Ex. traction élastique', 'E.g. banded pull-up')}"></label>
 <div class="g3"><label>${L('Séries', 'Sets')}<input id="xs" inputmode="numeric" value="${esc(q.series ?? d.series)}"></label><label>Reps<input id="xr" inputmode="numeric" value="${esc(q.reps ?? nbReps(d.reps) ?? '')}"></label><label>${L('Poids (kg)', 'Load (kg)')}<input id="xk" inputmode="decimal" value="${esc(q.kg ? nb(q.kg) : '')}" placeholder="–"></label></div></div>
 <div class="bas"><button class="btn fort" data-a="remplacer">${L('Remplacer pour cette séance', 'Replace for this session')}</button><div class="g2"><button class="btn" data-a="passer">${L("Passer l'exercice", 'Skip exercise')}</button><button class="btn" data-a="va" data-v="seance">${L('Annuler', 'Cancel')}</button></div>${q.motif ? `<button class="btn" data-a="retablir">${L("Revenir à l'exercice prévu", 'Back to the planned exercise')}</button>` : ''}</div></div>`;
@@ -232,8 +244,8 @@ ${anciens.length ? `<section class="bloc"><div class="btete" style="background:#
     const j = entree(V.ns, V.sid), av = avancement(V.sid, V.ns), ton = tonnageSeance(j);
     const hausse = []; Object.entries(j.exos).forEach(([id, x]) => { const v = valeur(x), p = precedente(id, V.ns), w = p && valeur(p); if (v && w && v.v > w.v + 1e-9) hausse.push(x.nom); });
     const sc = Object.values(j.exos).filter((x) => x.score && (x.score.tours || x.score.reps)).map((x) => [x.nom, `${x.score.tours || 0} ${L('tours', 'rounds')} + ${x.score.reps || 0} reps`]);
-    const li = [[L('Exercices faits', 'Exercises done'), av.fait + L(' sur ', ' of ') + av.total], ...(ton ? [[L('Tonnage', 'Volume load'), mil(ton) + ' kg']] : []), ...(hausse.length ? [[L('Exercices en progrès', 'Exercises up'), hausse.length]] : []), ...sc];
-    li.splice(1, 0, ...(j.effort ? [[L('Difficulté, durée', 'Effort, duration'), `${j.effort}/10, ${j.duree} min`], [L('Charge', 'Load'), mil(charge(j))]] : []), ...(totalForme(j) !== null ? [[L('Forme avant', 'Readiness before'), totalForme(j) + '/20']] : []));
+    const li = [[L('Fait', 'Done'), av.fait + L(' sur ', ' of ') + av.total], ...(ton ? [[L('Tonnage', 'Volume load'), mil(ton) + ' kg']] : []), ...(hausse.length ? [[L('Exercices en progrès', 'Exercises up'), hausse.length]] : []), ...sc];
+    li.splice(1, 0, ...(j.effort ? [[L('Difficulté, durée', 'Effort, duration'), `${jeune() ? VISAGES().find((v) => v[0] >= j.effort)[1] : j.effort + '/10'}, ${j.duree} min`], ...(jeune() ? [] : [[L('Charge', 'Load'), mil(charge(j))]])] : []), ...(totalForme(j) !== null ? [[L('Forme avant', 'Readiness before'), totalForme(j) + '/20']] : []));
     return `<div class="page plein"><div><h1 class="grand">${L('Séance terminée', 'Session complete')}</h1><p class="gris">${L('Bon travail ', 'Good work ')}${esc(P.athlete.prenom)}.</p></div><div class="table">${li.map(([a, b]) => `<p><span>${esc(a)}</span><strong>${esc(b)}</strong></p>`).join('')}</div>
 <div class="vert"><h2>${L('Séance sauvegardée sur ton téléphone', 'Session saved on your phone')}</h2><p>${L('Garde aussi une copie dans ton cloud, au cas où tu changes de téléphone.', 'Keep a copy in your cloud too, in case you change phones.')}</p><button class="btn" data-a="sauvegarde">${L('Enregistrer dans mon cloud', 'Save to my cloud')}</button></div>
 <div class="bas"><button class="btn fort" data-a="va" data-v="bilan">${L('Voir ma progression', 'See my progress')}</button></div></div>`;
@@ -248,9 +260,9 @@ ${V.per === 'semaine' ? `<div class="gs">${P.semaines.map((s) => `<button class=
 <div class="resume">${blocResume(semsBilan())}</div>
 ${(() => { const m = manquees(semsBilan()); return m.length ? `<p class="attention"><strong>${m.length} ${m.length > 1 ? L('séances non faites.', 'sessions not done.') : L('séance non faite.', 'session not done.')}</strong> ${m.every((x) => absence(x.n, x.seance)) ? L('Les raisons seront dans le bilan.', 'Your reasons will be in the report.') : L("Dis à ton coach pourquoi, ce sera dans le bilan.", 'Tell your coach why. It goes in the report.')}</p><button class="btn" data-a="raisons">${m.every((x) => absence(x.n, x.seance)) ? L('Modifier les raisons', 'Edit reasons') : L('Donner la raison', 'Give the reason')}</button>` : ''; })()}
 <button class="btn fort" data-a="pdf">${L('Créer et partager le PDF', 'Create and share PDF')}</button></section>
-${(P.mesures || []).length ? `<section><h2>${L('Mesures', 'Measurements')}</h2>${P.mesures.map((m) => { const v = D.mesures.filter((x) => x.id === m.id).sort((a, b) => (a.date < b.date ? 1 : -1)); return `<div class="mesure"><div><strong>${esc(T(m.nom))}</strong><small>${v[0] ? court(v[0].date) + (m.precision ? ', ' + esc(m.precision) : '') : L('Pas encore de mesure', 'Nothing logged yet')}</small></div><b>${v[0] ? nb(v[0].v) + ' ' + esc(m.unite) : '–'}</b></div>${V.mes && v.length ? `<p class="histo">${v.map((x) => `<span>${court(x.date)} : ${nb(x.v)} <button data-a="supMes" data-v="${D.mesures.indexOf(x)}" aria-label="${L('Supprimer', 'Delete')}">${I(IC.x, 14)}</button></span>`).join('')}</p>` : ''}`; }).join('')}
+${(P.mesures || []).length ? `<section><h2>${L('Mesures', 'Measurements')}</h2>${P.mesures.map((m) => { const v = D.mesures.filter((x) => x.id === m.id).sort((a, b) => (a.date < b.date ? 1 : -1)); return `<div class="mesure"><div><strong>${esc(T(m.nom))}</strong><small>${v[0] ? court(v[0].date) + (m.precision ? ', ' + esc(m.precision) : '') : L('Pas encore de mesure', 'Nothing logged yet')}</small></div><b>${v[0] ? nb(v[0].v, 2) + ' ' + esc(m.unite) : '–'}</b></div>${V.mes && v.length ? `<p class="histo">${v.map((x) => `<span>${court(x.date)} : ${nb(x.v, 2)} <button data-a="supMes" data-v="${D.mesures.indexOf(x)}" aria-label="${L('Supprimer', 'Delete')}">${I(IC.x, 14)}</button></span>`).join('')}</p>` : ''}`; }).join('')}
 ${V.mes ? `<div class="g2 ajout">${P.mesures.map((m, k) => `<button class="choix" data-a="mesT" data-v="${k}" aria-pressed="${V.mesT === k}">${esc(T(m.nom))}</button>`).join('')}<label>${esc(P.mesures[V.mesT].unite)}<input id="mv" inputmode="decimal"></label><label>Date<input id="md" type="date" value="${auj()}" max="${auj()}"></label><button class="btn fort" data-a="mesOk">${L('Enregistrer', 'Save')}</button><button class="btn" data-a="mes">${L('Fermer', 'Close')}</button></div>` : `<button class="btn" data-a="mes">${L('Ajouter ou corriger une mesure', 'Add or edit a measurement')}</button>`}</section>` : ''}
-<section><button class="btn" data-a="detail" aria-expanded="${!!V.detail}">${V.detail ? L('Masquer le détail des charges', 'Hide load details') : L('Voir le détail des charges', 'Show load details')}</button></section>${V.detail ? `<section><h2>${L('Progression', 'Progress')}</h2>${pr.length ? `<p class="petit gris">${L('Force : max estimé. Autres : charge.', 'Strength: estimated max. Others: load.')}</p><div class="prog">${pr.map((p, k) => `<button data-a="prog" data-v="${k}" aria-pressed="${k === i}"><span>${esc(p.nom)}</span><span>${p.pts.length > 1 ? signe(p.d) + ' kg' : nb(p.pts[0].v) + ' kg'}</span><b class="${p.pts.length < 2 ? '' : p.d > 0 ? 'plus' : p.d < 0 ? 'moins' : ''}">${p.pts.length > 1 ? signe(p.pc) + L(' %', '%') : 'S' + p.pts[0].s}</b></button>`).join('')}</div>${sel && sel.pts.length > 1 ? courbe(sel) : ''}` : `<p class="vide">${L('Tes charges apparaîtront ici après ta première séance de muscu.', 'Your loads will appear here after your first strength session.')}</p>`}</section>
+${progres()}${jeune() && !pr.length ? '' : `<section><button class="btn" data-a="detail" aria-expanded="${!!V.detail}">${V.detail ? L('Masquer le détail des charges', 'Hide load details') : L('Voir le détail des charges', 'Show load details')}</button></section>`}${V.detail ? `<section><h2>${L('Progression', 'Progress')}</h2>${pr.length ? `<p class="petit gris">${L('Force : max estimé. Autres : charge.', 'Strength: estimated max. Others: load.')}</p><div class="prog">${pr.map((p, k) => `<button data-a="prog" data-v="${k}" aria-pressed="${k === i}"><span>${esc(p.nom)}</span><span>${p.pts.length > 1 ? signe(p.d) + ' kg' : nb(p.pts[0].v) + ' kg'}</span><b class="${p.pts.length < 2 ? '' : p.d > 0 ? 'plus' : p.d < 0 ? 'moins' : ''}">${p.pts.length > 1 ? signe(p.pc) + L(' %', '%') : 'S' + p.pts[0].s}</b></button>`).join('')}</div>${sel && sel.pts.length > 1 ? courbe(sel) : ''}` : `<p class="vide">${L('Tes charges apparaîtront ici après ta première séance de muscu.', 'Your loads will appear here after your first strength session.')}</p>`}</section>
 ${ton.length ? `<section><h2>${L('Tonnage', 'Volume load')}</h2><p class="petit gris">${L("Sans le gainage. Il baisse quand les reps diminuent et que les charges montent : c'est prévu.", 'Core work not included. It drops when reps go down and loads go up. That is planned.')}</p>${ton.map((t) => `<h3>${esc(t.nom)}</h3><div class="tons">${t.v.map((x) => `<p><span>${L('S', 'W')}${x.s}</span><i style="width:${Math.max(28, (x.kg / tm) * 100)}%">${mil(x.kg)} kg</i></p>`).join('')}</div>`).join('')}</section>` : ''}` : ''}
 ${Object.keys(D.archives).filter((k) => k !== P.bloc.id).length ? `<section><h2>${L('Blocs terminés', 'Past blocks')}</h2>${Object.entries(D.archives).filter(([k]) => k !== P.bloc.id).sort((x, y) => (x[1].bloc.debut < y[1].bloc.debut ? 1 : -1)).map(([k, x]) => `<button class="btn" data-a="pdf" data-bloc="${esc(k)}">${L('Bilan PDF : ', 'PDF report: ')}${esc(T(x.bloc.nom))}</button>`).join('')}</section>` : ''}</div>`;
   },
@@ -259,14 +271,17 @@ ${Object.keys(D.archives).filter((k) => k !== P.bloc.id).length ? `<section><h2>
     const c = lire('copies:' + R.athlete, []);
     return `<div class="page"><h1>${L('Réglages', 'Settings')}</h1>
 <section><h2>${L('Mon programme', 'My program')}</h2><p>${esc(P.athlete.prenom)}, ${esc(T(P.bloc.nom))}, ${L('version', 'version')} ${P.revision || 1}</p><p class="petit gris">${L('Si ton coach te renvoie un fichier, charge-le ici. Tout ce que tu as déjà noté est gardé.', 'If your coach sends a new file, load it here. Everything you have logged is kept.')}</p><button class="btn fort" data-a="fichier">${L('Charger un fichier', 'Load a file')}</button></section>
+<section><h2>${L('Son du chrono', 'Timer sound')}</h2>${sonForcable() ? `<button class="btn" data-a="sonFort" aria-pressed="${!!R.sonFort}">${R.sonFort ? L('Son en mode silencieux : activé', 'Sound in silent mode: on') : L('Son en mode silencieux : désactivé', 'Sound in silent mode: off')}</button><p class="petit gris">${L('Activé, tu entends le chrono même téléphone en silencieux, mais ta musique peut se couper.', 'When on, you hear the timer even in silent mode, but your music may stop.')}</p>` : ''}<button class="btn" data-a="testSon">${L('Tester le son', 'Test the sound')}</button></section>
+<section><h2>${L('Affichage', 'Display')}</h2><button class="btn" data-a="grand" aria-pressed="${grand()}">${grand() ? L('Revenir au texte normal', 'Back to normal text') : L('Agrandir le texte', 'Larger text')}</button></section>
 <section><h2>${L('Mes données', 'My data')}</h2><p class="petit gris">${L("Chaque saisie est enregistrée tout de suite. Une copie interne est faite à chaque fin de séance.", 'Every entry is saved right away. An internal copy is made after each session.')}</p><button class="btn" data-a="sauvegarde">${L('Enregistrer une copie dans mon cloud', 'Save a copy to my cloud')}</button><button class="btn" data-a="fichier">${L('Restaurer une copie', 'Restore a copy')}</button>
 ${c.length ? `<details><summary>${L('Copies internes', 'Internal copies')} (${c.length})</summary>${c.map((x, i) => `<p class="ligne copie"><span>${new Date(x.date).toLocaleString(loc(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}<small>${esc(x.motif)}</small></span><button class="btn mini2" data-a="copie" data-v="${i}">${L('Restaurer', 'Restore')}</button></p>`).join('')}</details>` : ''}</section>
 <p class="petit gris">${L('Tes données restent sur ce téléphone. Ton coach ne reçoit que les bilans que tu lui envoies.', 'Your data stays on this phone. Your coach only gets the reports you send.')}</p><p class="petit gris">${L('Appli version', 'App version')} ${VERSION}</p></div>`;
   }
 };
 const motifs = () => [L('Matériel occupé', 'Equipment busy'), L('Manque de temps', 'Short on time'), L('Gêne musculaire', 'Muscle discomfort'), L('Autre', 'Other')];
-const signe = (v) => (v > 0 ? '+ ' : v < 0 ? '- ' : '') + nb(Math.abs(v));
-const texteAvance = (sid, n) => { const a = avancement(sid, n), ex = elements(sid, n).some((x) => x.exo); return `${L('Semaine', 'Week')} ${n}. ${a.fait} ${L('sur', 'of')} ${a.total} ${ex ? L('exercices validés', 'exercises logged') : L('blocs validés', 'blocks logged')}`; };
+const signe = (v, d = 1) => (v > 0 ? '+ ' : v < 0 ? '- ' : '') + nb(Math.abs(v), d);
+const reste = (sid, n) => { const l = oublis(sid, n); return l.length ? `<ul class="reste">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''; };
+const texteAvance = (sid, n) => { const a = avancement(sid, n); return `${L('Semaine', 'Week')} ${n}. ${a.fait} ${L('sur', 'of')} ${a.total} ${a.fait > 1 ? L('cochés', 'done') : L('coché', 'done')}`; };
 function resumeExo(x) {
   if (x.exc) return x.exc.nom ? `${x.exc.nom}, ${x.exc.series || '–'} × ${x.exc.reps || '–'}${x.exc.kg ? ', ' + nb(x.exc.kg) + ' kg' : ''}` : L('passé', 'skipped');
   if (x.score) return `${x.score.tours || 0} ${L('tours', 'rounds')} + ${x.score.reps || 0} reps`;
@@ -280,7 +295,7 @@ function etatBloc(b, sid, n) {
 }
 function ouvreVolet(k, defile) {
   V.ouvert = V.ouvert === k ? null : k;
-  document.querySelectorAll('section.bloc[id^=bl]').forEach((x, i) => { const o = i === V.ouvert, q = (c) => x.querySelector(c); q('.volet').setAttribute('aria-expanded', o); q('.long').hidden = !o; q('.court').hidden = o; q('.bcorps').hidden = !o; if (q('.chrono')) q('.chrono').hidden = !o; });
+  document.querySelectorAll('section.bloc[id^=bl]').forEach((x) => { const o = +x.id.slice(2) === V.ouvert, q = (c) => x.querySelector(c); q('.volet').setAttribute('aria-expanded', o); q('.long').hidden = !o; q('.court').hidden = o; q('.bcorps').hidden = !o; if (q('.chrono')) q('.chrono').hidden = !o; });
   const e = V.ouvert !== null && $('#bl' + V.ouvert); if (e && defile) e.scrollIntoView({ block: 'start' });
 }
 
@@ -291,14 +306,19 @@ function carte(el, n) {
   const rpe = el.exo && e.rpe && e.type === 'force' && ok ? `<div class="rpe" role="group" aria-label="RPE"><span>RPE</span>${[5, 6, 7, 8, 9, 10].map((k) => `<button data-a="rpe" data-v="${k}" aria-pressed="${x.rpe === k}">${k}</button>`).join('')}</div>` : '';
   const bFait = `<button class="fait1 ${ok ? 'ok' : ''}" data-a="fait" aria-pressed="${ok}">${ok ? L('Fait', 'Done') : L('Marquer comme fait', 'Mark as done')}</button>`;
   if (!el.exo) {
-    const li = (e.liste || []).map((l, i) => (l.titre ? `<p class="stitre"><b>${esc(T(l.titre))}</b><b>${esc(T(l.dose))}</b></p>` : `<div class="mvt">${l.lex ? vignette(l.nom, l.lex, `data-l="${i}"`) : ''}<div><p>${l.lex ? `<button data-a="fiche" data-l="${i}">${esc(T(l.nom))}</button>` : `<b>${esc(T(l.nom))}</b>`}<span>${esc(T(l.dose))}</span></p>${l.consigne ? `<small>${esc(T(l.consigne))}</small>` : ''}</div></div>`)).join('');
+    const li = (e.liste || []).map((l, i) => (l.titre ? `<p class="stitre"><b>${esc(T(l.titre))}</b><b>${esc(T(l.dose))}</b></p>` : `<div class="mvt">${l.lex ? vignette(l.nom, l.lex, `data-l="${i}"`) : ''}<div><p>${l.lex ? `<button data-a="fiche" data-l="${i}">${esc(T(l.nom))}</button>` : `<b>${esc(T(l.nom))}</b>`}<span>${esc(T(l.dose))}</span></p>${l.consigne ? `<small>${esc(T(l.consigne))}</small>` : ''}${l.repos ? boutonRepos(id + '.' + i, l.repos, l.nom) : ''}</div></div>`)).join('');
+    const pc = e.compte && comptePrec(id, n), cp = e.compte ? `<div class="compte"><p><strong>${esc(T(e.compte.nom))}</strong> <span class="gris">${L('facultatif', 'optional')}</span></p><div class="champs">${Array.from({ length: e.compte.n }, (_, i) => `<label>${esc(T(e.compte.par))} ${i + 1}<input data-k="compte" inputmode="numeric" value="${esc(x.compte && x.compte[i])}" placeholder="–"></label>`).join('')}</div>${pc ? `<p class="petit gris">${L('Semaine ', 'Week ')}${pc.sem} : ${pc.v.join(', ')}</p>` : ''}</div>` : '';
     const sc = e.score ? `<div class="champs"><label>${L('Tours complets', 'Full rounds')}<input data-k="tours" inputmode="numeric" value="${esc(x.score && x.score.tours)}" placeholder="0"></label><label>${L('Reps en plus', 'Extra reps')}<input data-k="sreps" inputmode="numeric" value="${esc(x.score && x.score.reps)}" placeholder="0"></label></div>` : '';
-    return `${li}${e.texte ? `<p><strong>${esc(T(e.texte))}</strong></p>` : ''}${e.note ? `<p class="retenir"><strong>${L('À retenir :', 'Remember:')}</strong> ${esc(T(e.note))}</p>` : ''}${sc}${bFait}${rpe}`;
+    return `${li}${e.texte ? `<p><strong>${esc(T(e.texte))}</strong></p>` : ''}${e.note ? `<p class="retenir"><strong>${L('À retenir :', 'Remember:')}</strong> ${esc(T(e.note))}</p>` : ''}${cp}${sc}${bFait}${rpe}`;
   }
   const va = /⚠/.test(T(e.nom) + T(e.consigne));
   const tete = `<div class="etete">${vignette(e.nom, e.lex)}<div class="enom"><h3>${esc(e.code ? e.code + '. ' : '')}${esc(T(e.nom))}</h3><p class="dose"><strong>${esc(T(e.dose))}</strong> <span>${/\d-\d-\d/.test(T(e.tempo)) ? 'tempo ' : ''}${esc(T(e.tempo))}</span></p></div><div>${schemaDe(e.nom, e.lex) ? '' : `<button class="mini1" data-a="fiche">${L('Fiche', 'How to')}</button>`}<button class="carre" data-a="changer" aria-label="${L('Changer cet exercice', 'Change this exercise')}">${I(IC.ech, 18)}</button></div></div>${e.consigne ? (va ? `<p class="attention"><strong>${L('Attention :', 'Careful:')}</strong> ${esc(T(e.consigne))}</p>` : `<p class="cons">${esc(T(e.consigne))}</p>`) : ''}`;
+  const rep = e.repos ? boutonRepos(id, e.repos, e.nom) : '', g0 = P.reprise && !(semaine(n) || {}).allegee ? gestePrec(id, n) : null;
+  const refais = g0 && T(g0.dose) !== T(e.dose) ? `<p class="attention">${L(`En semaine ${g0.sem}, pas encore propre : refais ${esc(g0.dose)}.`, `Week ${g0.sem} was not clean yet: repeat ${esc(g0.dose)}.`)}</p>` : '';
+  const geste = el.exo && /★/.test(T(el.e.nom) + T((P.seances[sid].blocs.flatMap((b) => b.exos || []).find((z) => sid + '.' + z.id === id) || {}).nom)) && ok ? `<div class="geste" role="group"><span>${L('Geste propre ?', 'Clean movement?')}</span><button data-a="geste" data-v="1" aria-pressed="${x.geste === 1}">${L('Oui', 'Yes')}</button><button data-a="geste" data-v="0" aria-pressed="${x.geste === 0}">${L('Pas encore', 'Not yet')}</button></div>` : '';
+  const mm = e.mesure && (P.mesures || []).find((m) => m.id === e.mesure), rc = mm && record(mm), mes = mm ? `<div class="champs mes"><label>${esc(T(mm.nom))} (${esc(mm.unite)})<input data-k="mes" inputmode="decimal" value="${esc(nb(x.mes, 2))}" placeholder="–"></label>${rc ? `<p class="rec">${L('Ton record', 'Your best')}<b>${nb(rc.v, 2)} ${esc(mm.unite)}</b></p>` : ''}</div>` : '';
   if (x.exc) return `${tete}<p class="change"><strong>${x.exc.nom ? L('Remplacé par ', 'Replaced by ') : L('Passé', 'Skipped')}</strong>${x.exc.nom ? esc(resumeExo(x)) : ''}. ${L('Motif : ', 'Reason: ')}${esc(motifs()[x.exc.motif])}.</p>${rpe}`;
-  if (!e.charge) return tete + bFait + rpe;
+  if (!e.charge) return tete + refais + rep + mes + bFait + rpe + geste;
   const p = proposition(el, n), pal = e.charge.paliers;
   const champ = (k, i, l, v, prop) => `<label>${esc(l)}<input data-k="${k}" data-i="${i}" inputmode="${k === 'kg' ? 'decimal' : 'numeric'}" value="${esc(v)}" class="${ok ? 'ok' : prop ? 'prop' : ''}" placeholder="–" autocomplete="off"></label>`;
   const vk = (i) => (x.kg && x.kg[i] !== undefined ? nb(x.kg[i], 2) : nb(p.kg[i], 2));
@@ -306,7 +326,19 @@ function carte(el, n) {
   const ch = pal ? pal.map((r, i) => champ('kg', i, r + ' reps', vk(i), !x.kg)).join('') : champ('kg', 0, T(e.charge.unite) || 'Poids (kg)', vk(0), !x.kg) + champ('reps', 0, T(e.charge.reps) || 'Reps', vr(0), !x.reps);
   const bp = p.prec ? null : blocAvant(e.nom), av0 = bp && T((D.archives[bp.bloc] || { bloc: { nom: L('Bloc précédent', 'Previous block') } }).bloc.nom);
   const v = valeur(x), info = p.prec ? `${p.prec.sem === n - 1 ? L('Semaine dernière', 'Last week') : L('Semaine ', 'Week ') + p.prec.sem} : ${p.prec.kg.map((k, i) => nb(k, 2) + (pal ? '' : ' kg × ' + p.prec.reps[i])).join(', ')}${e.charge.regle === 'pct' && e.charge.pct ? `. ${L('Cible', 'Target')} ${signe(e.charge.pct)}${L(' %', '%')}` : ''}` : av0 ? `${av0} : ${bp.kg.map((k, i) => nb(k, 2) + ' kg × ' + (bp.reps[i] ?? '')).join(', ')}` : L('Note le poids utilisé', 'Log the load you used');
-  return `${tete}<div class="champs">${ch}<button class="okb ${ok ? 'ok' : ''}" data-a="valider" aria-pressed="${ok}">${ok ? L('Fait', 'Done') : 'OK'}</button></div><p class="prec"><span>${esc(info)}</span>${ok && x.type === 'force' && v ? `<b>${L('Max estimé', 'Est. max')} ${nb(v.v)} kg</b>` : ''}</p>${rpe}`;
+  return `${tete}${refais}${rep}${mes}<div class="champs">${ch}<button class="okb ${ok ? 'ok' : ''}" data-a="valider" aria-pressed="${ok}">${ok ? L('Fait', 'Done') : 'OK'}</button></div><p class="prec"><span>${esc(info)}</span>${ok && x.type === 'force' && v ? `<b>${L('Max estimé', 'Est. max')} ${nb(v.v)} kg</b>` : ''}</p>${rpe}${geste}`;
+}
+const boutonRepos = (k, s, nom) => `<button class="chrono crepos" data-a="repos" data-c="${V.sid + V.ns}|${esc(k)}" data-s="${s}" data-nom="${esc(net0(nom))}" aria-label="${L('Lancer le repos', 'Start rest')}">${chronoI}${L('Repos', 'Rest')} <span>${mmss(s)}</span></button>`;
+/* Semaine précédente : geste noté « pas encore », comptage du HIIT */
+function gestePrec(id, n) { const [sid] = id.split('.'), j = entree(n - 1, sid), x = j && j.exos[id]; return x && x.geste === 0 ? { sem: n - 1, dose: x.dose } : null; }
+function comptePrec(id, n) { const [sid] = id.split('.'); for (let k = n - 1; k >= 1; k--) { const j = entree(k, sid), x = j && j.exos[id], v = x && (x.compte || []).filter((z) => z !== null); if (v && v.length) return { sem: k, v }; } return null; }
+/* Record d'une mesure : sens « bas » (un temps) ou « haut ». Sans sens, pas de record. */
+function record(m, sauf) { if (!m.sens) return null; const v = D.mesures.filter((x) => x.id === m.id && x !== sauf); return v.length ? v.reduce((p, q) => ((m.sens === 'bas' ? q.v < p.v : q.v > p.v) ? q : p)) : null; }
+function noteMesure(id) {
+  const { e } = elements(V.sid, V.ns).find((x) => x.id === id), j = entree(V.ns, V.sid), x = j.exos[id], src = cle(V.ns, V.sid) + '|' + id, k = D.mesures.findIndex((z) => z.src === src), m = P.mesures.find((z) => z.id === e.mesure);
+  if (x.mes === null || x.mes === undefined) { if (k >= 0) D.mesures.splice(k, 1); return; }
+  const y = k >= 0 ? D.mesures[k] : { id: e.mesure, date: j.date, src }; if (k >= 0 && y.v === x.mes) return; y.v = x.mes; if (k < 0) D.mesures.push(y);
+  const r = record(m, y); if (r && (m.sens === 'bas' ? y.v < r.v : y.v > r.v)) toast(L('Nouveau record : ', 'New best: ') + nb(y.v, 2) + ' ' + m.unite);
 }
 
 /* ---------- Progression ---------- */
@@ -338,16 +370,19 @@ function rendu(haut) {
   if (!P) V.ecran = 'chargement';
   document.documentElement.lang = lang();
   document.documentElement.style.setProperty('--accent', (P && P.athlete.accent) || '#D6E4FF');
+  document.documentElement.classList.toggle('grand', grand());
   const cl = V.ecran === 'seance' ? 'seance' + V.sid + V.ns : V.ecran;
   app.innerHTML = `<div class="defile">${entete()}<main>${E[V.ecran]()}</main></div>${P ? `<div id="cbar" hidden></div>${nav()}` : ''}`;
   const d = $('.defile'); d.dataset.e = V.ecran === 'seance' ? 'seance' + V.sid + V.ns : cl;
   d.scrollTop = haut ? 0 : defil[d.dataset.e] || 0;
   afficheChrono();
 }
+const grand = () => R.grand ?? !!(P && P.athlete.texte === 'grand');
 const aller = (e, haut = true) => { V.ecran = e; if (e === 'semaine') V.sem = V.sem ?? semCourante(); fermerFeuille(); rendu(haut); };
 function majCarte(id) {
+  if (V.ecran !== 'seance' || !P.seances[V.sid]) return;
   const c = document.querySelector(`.exo[data-id="${CSS.escape(id)}"]`), el = elements(V.sid, V.ns).find((x) => x.id === id);
-  if (c && el) c.innerHTML = carte(el, V.ns);
+  if (c && el) { c.innerHTML = carte(el, V.ns); afficheChrono(); }
   const bi = P.seances[V.sid].blocs.findIndex((b) => el && b.id === el.b.id), be = $('#bl' + bi + ' .bfait'); if (be) be.hidden = !etatBloc(selon(P.seances[V.sid].blocs[bi], V.ns), V.sid, V.ns).fini;
   const a = avancement(V.sid, V.ns); if ($('#avance')) { $('#avance').textContent = texteAvance(V.sid, V.ns); $('#barre').style.width = (a.total ? (a.fait / a.total) * 100 : 0) + '%'; }
 }
@@ -368,31 +403,50 @@ function lireChamps(id) {
     x.reps = pal ? pal.map(String) : [...c.querySelectorAll('[data-k=reps]')].map((i) => i.value.trim());
   }
   if (el.e.score) x.score = { tours: num(c.querySelector('[data-k=tours]').value), reps: num(c.querySelector('[data-k=sreps]').value) };
+  if (el.e.compte) x.compte = [...c.querySelectorAll('[data-k=compte]')].map((i) => num(i.value));
+  const im = c.querySelector('[data-k=mes]'); if (im) x.mes = num(im.value);
   return x;
 }
 
 /* ---------- Chrono ---------- */
 const mmss = (s) => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 let C = null, ac = null, verrou = null;
-function phases(c) {
-  const p = [], tr = L('Travail', 'Work'), re = L('Repos', 'Rest'), to = L('tour', 'round');
-  if (c.type === 'circuit') for (let t = 1; t <= c.tours; t++) { for (let i = 1; i <= c.stations; i++) { p.push({ s: c.travail, t: `${tr} ${i}/${c.stations}, ${to} ${t}/${c.tours}` }); if (i < c.stations) p.push({ s: c.repos, t: `${re}, ${to} ${t}/${c.tours}`, r: 1 }); } if (t < c.tours) p.push({ s: c.entre, t: L('Repos entre les tours', 'Rest between rounds'), r: 1 }); }
-  else if (c.type === 'emom') for (let i = 0; i < c.n; i++) p.push({ s: c.s, t: `Minute ${(i % c.stations) + 1}, ${to} ${Math.floor(i / c.stations) + 1}/${c.n / c.stations}` });
+/* Étapes du chrono. p : préparation, r : repos, q : exercice en cours, e : exercice suivant */
+function phases(c, liste) {
+  const p = [], tr = L('Travail', 'Work'), re = L('Repos', 'Rest'), to = L('tour', 'round'), noms = (liste || []).filter((l) => !l.titre).map((l) => net0(l.nom).replace(/^(Min )?\w?\d?\w?\. /, '').replace(/^[★⚠\uFE0F ]+/, ''));
+  const nom = (i, k) => (noms.length === k ? noms[i % k] : '');
+  if (c.type === 'circuit') for (let t = 1; t <= c.tours; t++) { for (let i = 1; i <= c.stations; i++) { p.push({ s: c.travail, t: `${tr} ${i}/${c.stations}, ${to} ${t}/${c.tours}`, q: nom(i - 1, c.stations) }); if (i < c.stations) p.push({ s: c.repos, t: `${re}, ${to} ${t}/${c.tours}`, r: 1, e: nom(i, c.stations) }); } if (t < c.tours) p.push({ s: c.entre, t: L('Repos entre les tours', 'Rest between rounds'), r: 1, e: nom(0, c.stations) }); }
+  else if (c.type === 'etapes') for (let t = 1; t <= c.tours; t++) { c.etapes.forEach((x, i) => p.push({ s: x.s, t: `${i + 1}/${c.etapes.length}, ${to} ${t}/${c.tours}`, q: T(x.nom), r: x.repos ? 1 : 0 })); if (t < c.tours) p.push({ s: c.entre, t: L('Repos entre les tours', 'Rest between rounds'), r: 1, e: T(c.etapes[0].nom) }); }
+  else if (c.type === 'emom') for (let i = 0; i < c.n; i++) p.push({ s: c.s, t: `Minute ${(i % c.stations) + 1}, ${to} ${Math.floor(i / c.stations) + 1}/${c.n / c.stations}`, q: nom(i, c.stations) });
   else if (c.type === 'amrap') for (let i = 1; i <= (c.n || 1); i++) { p.push({ s: c.s, t: `AMRAP ${i}/${c.n || 1}` }); if (i < (c.n || 1)) p.push({ s: c.entre, t: re, r: 1 }); }
   else p.push({ s: c.s, t: c.type === 'duree' ? tr : re, r: c.type !== 'duree' });
+  if (c.type !== 'repos' && c.prepa !== 0) p.unshift({ s: c.prepa || 10, t: L('Mets-toi en place', 'Get ready'), p: 1, e: p[0].q });
   return p;
 }
+const duree0 = (c) => phases(c).find((x) => !x.p).s;
 function bip(f = 880, d = 0.18, q = 0) { try { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.35, ac.currentTime + q); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + q + d); o.connect(g).connect(ac.destination); o.start(ac.currentTime + q); o.stop(ac.currentTime + q + d); } catch (e) { /* son indisponible */ } }
 async function eveille(oui) { try { if (oui && 'wakeLock' in navigator && !verrou) { verrou = await navigator.wakeLock.request('screen'); verrou.addEventListener('release', () => { verrou = null; }); } else if (!oui && verrou) { await verrou.release(); verrou = null; } } catch (e) { /* facultatif */ } }
-function lancer(bi) {
+function lancer(bi) { const b = selon(P.seances[V.sid].blocs[bi], V.ns); demarre(V.sid + V.ns + '|' + bi, T(b.nom), phases(b.chrono, b.liste)); }
+/* iPhone : « playback » fait passer le son du chrono même en mode silencieux, mais coupe la musique. Rendu à la fin. */
+const sonForcable = () => 'audioSession' in navigator;
+let finSon = 0;
+function ouvreSon() {
+  clearTimeout(finSon);
+  try { if (sonForcable()) navigator.audioSession.type = R.sonFort ? 'playback' : 'auto'; } catch (e) { /* réglage refusé */ }
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) { /* pas de son */ }
-  if (C && C.cle === V.sid + V.ns + bi) return stop();
+}
+function fermeSon() {
+  clearTimeout(finSon); if (!R.sonFort || !sonForcable() || !ac) return;
+  finSon = setTimeout(() => { try { ac.suspend(); navigator.audioSession.type = 'auto'; } catch (e) { /* rien à rendre */ } }, 1500);
+}
+function demarre(cle0, nom, ph) {
+  ouvreSon();
+  if (C && C.cle === cle0) return stop();
   stop();
-  const b = selon(P.seances[V.sid].blocs[bi], V.ns);
-  C = { cle: V.sid + V.ns + bi, bi, nom: T(b.nom), ph: phases(b.chrono), i: 0, fin: 0 };
+  clearTimeout(finSon); C = { cle: cle0, nom, ph, i: 0, fin: 0 };
   C.fin = Date.now() + C.ph[0].s * 1000; C.t = setInterval(tic, 250); eveille(true); tic();
 }
-function stop() { if (C) clearInterval(C.t); C = null; eveille(false); afficheChrono(); }
+function stop() { if (C) clearInterval(C.t); C = null; eveille(false); fermeSon(); afficheChrono(); }
 function tic() {
   if (!C) return;
   let saute = false;
@@ -400,18 +454,19 @@ function tic() {
     if (C.i + 1 >= C.ph.length) { bip(988, 0.25); bip(988, 0.25, 0.3); bip(1318, 0.5, 0.6); if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]); const n = C.nom; stop(); toast(n + L(' : chrono terminé', ': timer done')); return; }
     C.i++; C.fin += C.ph[C.i].s * 1000; saute = true;
   }
-  if (saute) { bip(C.ph[C.i].r ? 660 : 988, 0.35); if (navigator.vibrate) navigator.vibrate(250); }
+  if (saute) { const q = $('#cbar'); if (q) { q.classList.remove('flash'); void q.offsetWidth; C.flash = Date.now(); } bip(C.ph[C.i].r ? 660 : 988, 0.35); if (navigator.vibrate) navigator.vibrate(250); }
   const r = Math.ceil((C.fin - Date.now()) / 1000);
   if (r <= 3 && r > 0 && r !== C.der) bip(740, 0.09); C.der = r;
   afficheChrono();
 }
 function afficheChrono() {
   const b = $('#cbar'); if (!b) return;
-  document.querySelectorAll('.chrono').forEach((x) => { const a = C && C.cle === V.sid + V.ns + x.dataset.b; x.classList.toggle('on', !!a); const s = selon(P.seances[V.sid].blocs[x.dataset.b], V.ns); x.querySelector('span').textContent = mmss(a ? Math.max(0, Math.ceil((C.fin - Date.now()) / 1000)) : phases(s.chrono)[0].s); });
+  document.querySelectorAll('.chrono').forEach((x) => { const a = C && C.cle === x.dataset.c; x.classList.toggle('on', !!a); x.querySelector('span').textContent = mmss(a ? Math.max(0, Math.ceil((C.fin - Date.now()) / 1000)) : +x.dataset.s); });
   if (!C) { b.hidden = true; b.innerHTML = ''; return; }
   const t = mmss(Math.max(0, Math.ceil((C.fin - Date.now()) / 1000)));
   if (b.hidden || !b.firstChild) b.innerHTML = `<div><b></b><span></span></div><button data-a="stop">${L('Arrêter', 'Stop')}</button>`;
-  b.hidden = false; b.className = C.ph[C.i].r ? 'repos' : 'travail'; b.querySelector('b').textContent = t; b.querySelector('span').textContent = C.nom + '. ' + C.ph[C.i].t;
+  const h = C.ph[C.i], gros = h.q || (h.e ? L('Ensuite : ', 'Next: ') + h.e : '');
+  b.hidden = false; b.className = (h.p ? 'prepa' : h.r ? 'repos' : 'travail') + (C.flash && Date.now() - C.flash < 900 ? ' flash' : ''); b.querySelector('b').textContent = t; const sp = b.querySelector('span'), v = gros + '|' + h.t; if (sp.dataset.v !== v) { sp.dataset.v = v; sp.innerHTML = (gros ? `<strong>${esc(gros)}</strong>` : '') + esc(gros ? h.t : C.nom + '. ' + h.t); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && C) { eveille(true); tic(); } });
 
@@ -422,10 +477,15 @@ function fermerFeuille() { const f = $('#feuille'); if (f.hidden) return; Dessin
 let actions = null;
 function question(titre, texte, boutons, extra = '') { feuille(`<h2>${esc(titre)}</h2>${texte ? `<p>${esc(texte)}</p>` : ''}${extra}<div class="bas">${boutons.map((b, i) => `<button class="btn ${b.fort ? 'fort' : ''}" data-a="rep" data-v="${i}">${esc(b.t)}</button>`).join('')}</div>`, titre); actions = boutons.map((b) => b.f); }
 let tt; function toast(t, act) { const e = $('#toast'); e.innerHTML = `<span>${esc(t)}</span>${act ? `<button data-a="maj">${esc(act)}</button>` : ''}`; e.hidden = false; clearTimeout(tt); if (!act) tt = setTimeout(() => { e.hidden = true; }, 3200); }
-function ficheDe(id, li) {
-  const el = elements(V.sid, V.ns).find((x) => x.id === id), s = li !== undefined ? el.e.liste[li] : el.e;
+function ficheDe(id, li) { const el = elements(V.sid, V.ns).find((x) => x.id === id); montreFiche(li !== undefined ? el.e.liste[li] : el.e); }
+/* Routine quotidienne : la liste s'ouvre depuis l'accueil, chaque mouvement a sa fiche */
+function routine(i) {
+  const h = P.habitudes[i]; feuille(`<div class="ftete"><h2>${esc(T(h.nom))}</h2><button class="carre" data-a="fermer" aria-label="${L('Fermer', 'Close')}">${I(IC.x, 16)}</button></div>${h.info ? `<p>${esc(T(h.info))}</p>` : ''}${h.liste.map((s, k) => { if (s.titre) return `<p class="stitre"><b>${esc(T(s.titre))}</b><b>${esc(T(s.dose))}</b></p>`; const d = schemaDe(s.nom, s.lex), at = `data-a="routineEx" data-v="${i}" data-l="${k}"`; return `<div class="mvt">${d ? `<button class="vign" type="button" ${at} aria-label="${esc(T(s.nom))}">${Dessins.vignette(d)}</button>` : ''}<div><p>${d ? `<button type="button" ${at}>${esc(T(s.nom))}</button>` : `<b>${esc(T(s.nom))}</b>`}<span>${esc(T(s.dose))}</span></p>${s.consigne ? `<small>${esc(T(s.consigne))}</small>` : ''}</div></div>`; }).join('')}${h.note ? `<p class="retenir">${esc(T(h.note))}</p>` : ''}`, T(h.nom));
+}
+function montreFiche(s, suite) {
   const net = T(s.nom).replace(/^(Min )?\w?\d?\w?\. /, ''), l = { ...Dessins.texte(net, s.lex), ...((P.lexique || {})[s.lex] || {}) }, d = schemaDe(s.nom, s.lex), nom = T(s.nom).replace(/^(Min )?\w?\d?\w?\. /, '').replace(/^[★⚠\uFE0F ]+/, '');
-  feuille(`<div class="ftete"><h2>${esc(nom)}</h2><button class="carre" data-a="fermer" aria-label="${L('Fermer', 'Close')}">${I(IC.x, 16)}</button></div>${d ? Dessins.html(d, esc, en()) : ''}${l.exec ? `<p>${esc(T(l.exec))}</p>` : ''}${l.points ? `<p class="retenir"><strong>${L('Points clés et erreurs :', 'Key points:')}</strong> ${esc(T(l.points))}</p>` : ''}${s.consigne ? `<p><strong>${L('Consigne coach :', 'Coach cue:')}</strong> ${esc(T(s.consigne))}</p>` : ''}`, nom);
+  feuille(`<div class="ftete"><h2>${esc(nom)}</h2><button class="carre" data-a="fermer" aria-label="${L('Fermer', 'Close')}">${I(IC.x, 16)}</button></div>${d ? Dessins.html(d, esc, en()) : ''}${l.exec ? `<p>${esc(T(l.exec))}</p>` : ''}${l.points ? `<p class="retenir"><strong>${L('Points clés et erreurs :', 'Key points:')}</strong> ${esc(T(l.points))}</p>` : ''}${s.consigne ? `<p><strong>${L('Consigne coach :', 'Coach cue:')}</strong> ${esc(T(s.consigne))}</p>` : ''}${suite ? `<div class="bas"><button class="btn" id="fRet">${L('Retour à la routine', 'Back to routine')}</button></div>` : ''}`, nom);
+  if (suite) $('#fRet').onclick = () => { Dessins.arret(); suite(); };
   if (d) Dessins.anime($('#feuille'), d, esc, en());
 }
 
@@ -572,9 +632,14 @@ async function pdf(ancien) {
     // semaines (bilan de bloc)
     const zs = zones().filter((z) => re0.douleurs[z.id]), mx = (l) => (l ? Math.max(...l.map((q) => q.v)) + '/10' : '–');
     if (sems.length > 1) { titre('Semaine par semaine'); table(['Semaine', 'Séances', 'Charge', 'Forme', ...zs.map((z) => T(z.nom))], re0.R.filter((q) => q.s.debut <= a).map((q) => ['S' + q.s.n, `${q.faites}/${q.prevues}`, q.charge ? mil(q.charge) : '–', q.forme.length ? nb(moy(q.forme.map((f) => f.v))) + '/20' : '–', ...zs.map((z) => mx(q.douleurs[z.id]))])); }
+    // gestes et oublis
+    const og = J.map((j) => [j, oublis(j.seance, j.n)]).filter(([, l]) => l.length);
     // séances
     titre('Séances');
-    table(['Date', 'Séance', 'État', 'Forme', 'RPE', 'Durée', 'Charge', ...zs.map((z) => T(z.nom))], (du.length ? du : J).map((j) => { const q = j.e || {}; return [court(j.date), T(j.titre).split(',')[0] + (j.prevu ? ` (prévue le ${court(j.prevu)})` : ''), j.av.fini || j.av.fait === j.av.total ? 'Faite' + (j.av.fait < j.av.total ? ` (${j.av.fait}/${j.av.total})` : '') : j.av.fait ? `En cours (${j.av.fait}/${j.av.total})` : j.date < a ? 'Non faite' : 'À venir', totalForme(j.e) === null ? '–' : totalForme(j.e) + '/20', q.effort || '–', q.duree ? q.duree + ' min' : '–', charge(q) ? mil(charge(q)) : '–', ...zs.map((z) => (q.douleur && q.douleur[z.id] !== undefined ? q.douleur[z.id] + '/10' : '–'))]; }), { styles: { font: 'helvetica', fontSize: 9, textColor: [17, 27, 46], cellPadding: { top: 1.7, bottom: 1.7, left: 1.5, right: 1.5 }, lineColor: [226, 230, 236], lineWidth: { bottom: 0.2 } } });
+    table(['Date', 'Séance', 'État', 'Forme', 'RPE', 'Durée', 'Charge', ...zs.map((z) => T(z.nom))], (du.length ? du : J).map((j) => { const q = j.e || {}; return [court(j.date), T(j.titre).split(',')[0] + (j.prevu ? ` (prévue le ${court(j.prevu)})` : ''), j.av.fini || j.av.fait === j.av.total ? 'Faite' + (q.court ? ', version courte' : '') + (j.av.fait < j.av.total ? ` (${j.av.fait}/${j.av.total})` : '') : j.av.fait ? `En cours (${j.av.fait}/${j.av.total})` : j.date < a ? 'Non faite' : 'À venir', totalForme(j.e) === null ? '–' : totalForme(j.e) + '/20', q.effort || '–', q.duree ? q.duree + ' min' : '–', charge(q) ? mil(charge(q)) : '–', ...zs.map((z) => (q.douleur && q.douleur[z.id] !== undefined ? q.douleur[z.id] + '/10' : '–'))]; }), { styles: { font: 'helvetica', fontSize: 9, textColor: [17, 27, 46], cellPadding: { top: 1.7, bottom: 1.7, left: 1.5, right: 1.5 }, lineColor: [226, 230, 236], lineWidth: { bottom: 0.2 } } });
+    if (jeune()) { y -= 4; place(8); doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90, 100, 117).text(c('RPE donné avec 5 visages : très facile 2, facile 4, moyen 6, dur 8, très dur 10.'), g, y); y += 10; }
+    if (og.length) { titre('Pas coché dans ces séances'); table(['Date', 'Séance', 'Blocs ou exercices'], og.map(([j, l]) => [court(j.date), T(j.titre).split(',')[0], l.join(', ')]), { columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 42 } }, headStyles: { fillColor: [255, 240, 201], fontStyle: 'bold', lineWidth: 0 } }); }
+    const gs = gestes(sems); if (gs.length) { titre('Gestes techniques (avis du sportif)'); table(['Exercice', ...sems.map((s) => 'S' + s.n)], gs.map((x) => [x.nom, ...sems.map((s) => (x.v[s.n] === 1 ? 'Propre' : x.v[s.n] === 0 ? 'Pas encore' : '–'))])); }
     // à côté des séances
     const hb = (P.habitudes || []).map((h) => { const v = re0.R.filter((q) => q.s.debut <= a); return [T(h.nom), `${v.reduce((p, q) => p + faitesHab(h, q.s), 0)} fois sur ${v.reduce((p, q) => p + cibleA(h, q.s), 0)}`, h.par === 'jour' ? 'Chaque jour' : `${cibleHab(h)} par semaine`]; });
     if (hb.length) { titre('Travail en autonomie'); table(['Quoi', 'Fait', 'Prévu'], hb); }
@@ -592,12 +657,13 @@ async function pdf(ancien) {
     if (pr.length) { y -= 4; place(8); doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90, 100, 117).text(c('Meilleure charge, en kg × reps. Écart depuis la première mesure : max estimé pour la force, charge pour le reste.'), g, y); y += 10; }
     // scores
     const sc = []; J.forEach((j) => j.e && Object.values(j.e.exos).forEach((x) => { if (x.score && (x.score.tours || x.score.reps)) sc.push(['S' + j.n, T(j.titre), `${x.score.tours || 0} tours + ${x.score.reps || 0} reps`]); }));
+    J.forEach((j) => j.e && Object.values(j.e.exos).forEach((x) => { const v = (x.compte || []).filter((z) => z !== null); if (v.length) sc.push(['S' + j.n, T(j.titre), `${x.nom} : ${v.join(', ')}`]); }));
     if (sc.length) { titre('WOD et finishers'); table(['Sem.', 'Séance', 'Résultat'], sc, { columnStyles: { 0: { cellWidth: 16 } } }); }
     // mesures
-    const ms = (P.mesures || []).map((m) => { const v = D.mesures.filter((x) => x.id === m.id && (V.per !== 'bloc' || x.date >= P.bloc.debut) && x.date <= (V.per === 'bloc' ? P.bloc.fin : sems[0].fin)).sort((p, q) => (p.date < q.date ? -1 : 1)); if (!v.length) return null; const p = v[0], q = v[v.length - 1]; return [T(m.nom) + (m.precision ? ` (${m.precision})` : ''), `${nb(p.v)} ${m.unite}, ${court(p.date)}`, `${nb(q.v)} ${m.unite}, ${court(q.date)}`, v.length > 1 ? `${signe(q.v - p.v)} ${m.unite}` : '–']; }).filter(Boolean);
+    const ms = (P.mesures || []).map((m) => { const v = D.mesures.filter((x) => x.id === m.id && (V.per !== 'bloc' || x.date >= P.bloc.debut) && x.date <= (V.per === 'bloc' ? P.bloc.fin : sems[0].fin)).sort((p, q) => (p.date < q.date ? -1 : 1)); if (!v.length) return null; const p = v[0], q = v[v.length - 1]; return [T(m.nom) + (m.precision ? ` (${m.precision})` : ''), `${nb(p.v, 2)} ${m.unite}, ${court(p.date)}`, `${nb(q.v, 2)} ${m.unite}, ${court(q.date)}`, v.length > 1 ? `${signe(q.v - p.v, 2)} ${m.unite}` : '–']; }).filter(Boolean);
     if (ms.length) { titre('Mesures'); table(['Mesure', 'Première', 'Dernière', 'Écart'], ms); }
     // exceptions
-    const ex = []; J.forEach((j) => j.e && Object.values(j.e.exos).forEach((x) => { if (x.exc) ex.push([court(j.date), x.nom, x.exc.nom ? resumeExo(x) : 'Passé', motifs()[x.exc.motif]]); }));
+    const ex = []; J.forEach((j) => j.e && Object.values(j.e.exos).forEach((x) => { if (x.va) ex.push([court(j.date), x.code ? x.code + '. ' + x.nom : x.nom, x.dose, x.va === 'facile' ? 'Variante plus facile du coach' : 'Variante plus dure du coach']); if (x.exc) ex.push([court(j.date), x.nom, x.exc.nom ? resumeExo(x) : 'Passé', motifs()[x.exc.motif]]); }));
     if (ex.length) { titre('Exercices changés'); table(['Date', 'Prévu', 'Réalisé', 'Motif'], ex, { headStyles: { fillColor: [255, 224, 204], fontStyle: 'bold', lineWidth: 0 } }); }
     const re = J.filter((j) => j.e && j.e.rem).map((j) => [court(j.date), T(j.titre).split(',')[0], j.e.rem]);
     if (re.length) { titre('Remarques'); table(['Date', 'Séance', 'Remarque'], re, { columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 32 } }, headStyles: { fillColor: [233, 223, 252], fontStyle: 'bold', lineWidth: 0 } }); }
@@ -619,7 +685,15 @@ const A = {
   supAct: (b) => { const x = D.activites.find((y) => y.id === b.dataset.v); question(L('Supprimer cette activité ?', 'Delete this activity?'), `${TYPES()[x.type]}, ${x.duree} min`, [{ t: L('Garder', 'Keep'), fort: 1 }, { t: L('Supprimer', 'Delete'), f: () => { D.activites = D.activites.filter((y) => y !== x); sauver(); rendu(); } }]); },
   fermer: fermerFeuille, rep: (b) => { const f = actions && actions[+b.dataset.v]; fermerFeuille(); if (f) f(); },
   fiche: (b, id) => ficheDe(id, b.dataset.l !== undefined ? +b.dataset.l : undefined),
-  fait: (b, id) => { const x = lireChamps(id); x.ok = !x.ok; sauver(); majCarte(id); },
+  routine: (b) => routine(+b.dataset.v), routineEx: (b) => { const i = +b.dataset.v; montreFiche(P.habitudes[i].liste[+b.dataset.l], () => routine(i)); },
+  repos: (b) => demarre(b.dataset.c, b.dataset.nom, [{ s: +b.dataset.s, t: L('Repos', 'Rest'), r: 1 }]),
+  geste: (b, id) => { const x = lireChamps(id), v = +b.dataset.v; x.geste = x.geste === v ? null : v; sauver(); majCarte(id); },
+  court: () => { const j = entreeOuCree(V.ns, V.sid); j.court = !j.court; V.ouvertCle = null; stop(); sauver(); rendu(); },
+  variante: (b) => { const { x } = exoJournal(V.exc); delete x.exc; if (b.dataset.v) x.va = b.dataset.v; else delete x.va; x.ok = false; exoJournal(V.exc); sauver(); aller('seance', false); },
+  sonFort: () => { R.sonFort = !R.sonFort; ecrire('reglages', R); rendu(); },
+  testSon: () => { ouvreSon(); bip(880, 0.25, 0.1); bip(1175, 0.4, 0.45); fermeSon(); },
+  grand: () => { R.grand = !grand(); ecrire('reglages', R); rendu(); },
+  fait: (b, id) => { const x = lireChamps(id); x.ok = !x.ok; if (x.mes !== undefined) noteMesure(id); sauver(); majCarte(id); },
   valider: (b, id) => { const { x } = exoJournal(id); if (x.ok) x.ok = false; else { lireChamps(id); x.ok = true; if (!x.kg.some((k) => k !== null)) toast(L('Validé sans poids. Ajoute-le si tu l\'as.', 'Logged without a load. Add it if you have it.')); } sauver(); majCarte(id); },
   rpe: (b, id) => { const x = lireChamps(id), v = +b.dataset.v; x.rpe = x.rpe === v ? null : v; if (x.rpe) x.ok = true; sauver(); majCarte(id); },
   changer: (b, id) => { V.exc = id; const j = entree(V.ns, V.sid), q = j && j.exos[id] && j.exos[id].exc; V.motif = q ? q.motif : 0; aller('exception'); },
@@ -628,16 +702,16 @@ const A = {
   passer: () => { const { x } = exoJournal(V.exc); x.exc = { motif: V.motif }; x.ok = false; sauver(); aller('seance', false); },
   retablir: () => { const { x } = exoJournal(V.exc); delete x.exc; x.ok = false; sauver(); aller('seance', false); },
   volet: (b) => ouvreVolet(+b.dataset.b, true), chrono: (b) => lancer(+b.dataset.b), stop,
-  terminer: () => { const a = avancement(V.sid, V.ns), f0 = () => { const j = entreeOuCree(V.ns, V.sid); j.fin = new Date().toISOString(); sauver(); copieInterne(T(P.seances[V.sid].titre) + ', S' + V.ns); stop(); aller('fin'); }, f = () => demandeRessenti(V.ns, V.sid, f0); if (a.fait < a.total) question(L('Terminer la séance ?', 'Finish session?'), L(`Il reste ${a.total - a.fait} élément${a.total - a.fait > 1 ? 's' : ''} non validé${a.total - a.fait > 1 ? 's' : ''}.`, `${a.total - a.fait} item${a.total - a.fait === 1 ? '' : 's'} not logged yet.`), [{ t: L('Continuer la séance', 'Keep going'), fort: 1 }, { t: L('Terminer', 'Finish'), f }]); else f(); },
+  terminer: () => { const a = avancement(V.sid, V.ns), f0 = () => { const j = entreeOuCree(V.ns, V.sid); j.fin = new Date().toISOString(); sauver(); copieInterne(T(P.seances[V.sid].titre) + ', S' + V.ns); stop(); aller('fin'); }, f = () => demandeRessenti(V.ns, V.sid, f0); if (a.fait < a.total) question(L('Terminer la séance ?', 'Finish session?'), L(`Il reste ${a.total - a.fait} élément${a.total - a.fait > 1 ? 's' : ''} non validé${a.total - a.fait > 1 ? 's' : ''}.`, `${a.total - a.fait} item${a.total - a.fait === 1 ? '' : 's'} not logged yet.`), [{ t: L('Continuer la séance', 'Keep going'), fort: 1 }, { t: L('Terminer', 'Finish'), f }], reste(V.sid, V.ns)); else f(); },
   sauvegarde, pdf: (b) => demandePdf(b.dataset.bloc), raisons: () => demandeRaisons(),
   modeBouge: () => { V.bouge = !V.bouge; rendu(); }, bouge: (b) => deplacer(+b.dataset.n, b.dataset.d),
   ordrePrevu: (b) => { delete D.ordre[cleSem(+b.dataset.n)]; sauver(); V.sid = null; rendu(); toast(L('Ordre prévu rétabli', 'Planned order restored')); },
   prog: (b) => { V.prog = +b.dataset.v; rendu(); }, mes: () => { V.mes = !V.mes; rendu(); }, mesT: (b) => { const v = $('#mv').value, d = $('#md').value; V.mesT = +b.dataset.v; rendu(); $('#mv').value = v; $('#md').value = d; },
   mesOk: () => { const v = num($('#mv').value), d = $('#md').value || auj(); if (v === null) { $('#mv').focus(); return toast(L('Entre une valeur.', 'Enter a value.')); } D.mesures.push({ id: P.mesures[V.mesT].id, v, date: d }); sauver(); V.mes = false; rendu(); toast(L('Mesure enregistrée', 'Measurement saved')); },
-  supMes: (b) => { const i = +b.dataset.v; question(L('Supprimer cette mesure ?', 'Delete this measurement?'), `${court(D.mesures[i].date)} : ${nb(D.mesures[i].v)}`, [{ t: L('Garder', 'Keep'), fort: 1 }, { t: L('Supprimer', 'Delete'), f: () => { D.mesures.splice(i, 1); sauver(); rendu(); } }]); },
+  supMes: (b) => { const i = +b.dataset.v; question(L('Supprimer cette mesure ?', 'Delete this measurement?'), `${court(D.mesures[i].date)} : ${nb(D.mesures[i].v, 2)}`, [{ t: L('Garder', 'Keep'), fort: 1 }, { t: L('Supprimer', 'Delete'), f: () => { D.mesures.splice(i, 1); sauver(); rendu(); } }]); },
   per: (b) => { V.per = b.dataset.v; rendu(); }, perS: (b) => { V.perS = +b.dataset.v; rendu(); },
   copie: (b) => { const c = lire('copies:' + R.athlete, [])[+b.dataset.v]; question(L('Revenir à cette copie ?', 'Go back to this copy?'), L("Tes données actuelles sont d'abord copiées, tu pourras revenir en arrière.", 'Your current data is copied first, so you can undo this.'), [{ t: L('Annuler', 'Cancel'), fort: 1 }, { t: L('Restaurer', 'Restore'), f: () => { copieInterne(L('Avant restauration', 'Before restore')); D = Object.assign(vide(), c.data); sauver(); aller('jour'); toast(L('Copie restaurée', 'Copy restored')); } }]); },
-  maj: () => { const w = window.__sw; if (w) w.postMessage('maj'); }
+  maj: () => { const w = window.__sw; if (w) { window.__maj = true; w.postMessage('maj'); } }
 };
 document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const x = b.closest('.exo'); A[b.dataset.a](b, x && x.dataset.id); });
 document.addEventListener('input', (ev) => {
@@ -648,7 +722,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const i = ev.target, c = i.closest('.exo');
   if (i.id === 'choix') { if (i.files[0]) recevoir(i.files[0]); return; }
-  if (c && i.dataset.k) { const x = lireChamps(c.dataset.id); if (i.value.trim() && i.dataset.k !== 'reps') x.ok = true; sauver(); setTimeout(() => { const act = document.activeElement; if (!(act && act.dataset && act.dataset.k && c.contains(act))) majCarte(c.dataset.id); else { const a = $('#avance'); if (a) a.textContent = texteAvance(V.sid, V.ns); } }, 180); }
+  if (c && i.dataset.k) { const x = lireChamps(c.dataset.id); if (i.dataset.k === 'mes') noteMesure(c.dataset.id); if (i.value.trim() && (!['reps', 'compte', 'mes'].includes(i.dataset.k) || (i.dataset.k === 'compte' && x.compte.every((z) => z !== null)))) x.ok = true; sauver(); setTimeout(() => { const act = document.activeElement; if (!(act && act.dataset && act.dataset.k && c.contains(act))) majCarte(c.dataset.id); else { const a = $('#avance'); if (a) a.textContent = texteAvance(V.sid, V.ns); } }, 180); }
 });
 document.addEventListener('focusin', (ev) => { if (ev.target.dataset && ev.target.dataset.k) ev.target.select(); });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') fermerFeuille(); if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.k) ev.target.blur(); });
@@ -664,6 +738,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
   }).catch(() => {});
   let rec = false; const avait = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (avait && !rec) { rec = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if ((avait || window.__maj) && !rec) { rec = true; location.reload(); } });
 }
 rendu(true);
